@@ -1,0 +1,48 @@
+[
+  {
+    "id": "700e0d48",
+    "applicant_name": "John Doe",
+    "floor_area_sqm": 150.0,
+    "documents": {
+      "blueprint": {
+        "name": "Architectural Blueprint",
+        "received": false
+      },
+      "id_card": {
+        "name": "National ID",
+        "received": true
+      }
+    },
+    "status": "SUBMITTED",
+    "permit_number": null,
+    "engineer_notes": null
+  },
+  {
+    "id": "a8753a95",
+    "applicant_name": "Jane Doe",
+    "floor_area_sqm": 200.0,
+    "documents": {
+      "blueprint": {
+        "name": "Architectural Blueprint",
+        "received": false
+      }
+    },
+    "status": "SUBMITTED",
+    "permit_number": null,
+    "engineer_notes": null
+  },
+  {
+    "id": "d8185367",
+    "applicant_name": "Alice Smith",
+    "floor_area_sqm": 100.0,
+    "documents": {
+      "blueprint": {
+        "name": "Architectural Blueprint",
+        "received": true
+      }
+    },
+    "status": "VERIFIED",
+    "permit_number": null,
+    "engineer_notes": null
+  }
+]
