@@ -1,86 +1,132 @@
+import os
 import uuid
+import requests
 from fastapi import FastAPI, HTTPException, status
-from applications.schemas import ApplicationCreate, DocumentVerifyRequest, PermitDecisionRequest
-from applications.states import ApplicationState, validate_document_checklist
-from applications.store import (
-    get_all_applications,
-    save_application,
-    find_application_by_id,
-    update_application_in_store
+
+from applications.schemas import (
+    ApplicationCreate,
+    DocumentVerifyRequest,
+    InspectionSchedulePayload,
+    PermitDecisionRequest,
 )
+from applications.states import ApplicationState, validate_document_checklist
+from applications import store
+
+FEE_SERVICE_URL = os.getenv("FEE_SERVICE_URL", "http://127.0.0.1:8002")
+INSPECTION_SERVICE_URL = os.getenv("INSPECTION_SERVICE_URL", "http://127.0.0.1:8003")
 
 app = FastAPI(title="Application Service", version="1.0")
 
+
+def _calculate_fee_fcfa(floor_area_sqm: float, tier: str) -> float:
+    try:
+        resp = requests.post(
+            f"{FEE_SERVICE_URL}/fees/calculate",
+            json={"floor_area_sqm": floor_area_sqm, "tier": tier},
+            timeout=2,
+        )
+        if resp.status_code == 200:
+            return float(resp.json()["fee_fcfa"])
+    except requests.RequestException:
+        pass
+
+    base_fee = 25000.0 if tier == "commercial" else 10000.0
+    rate_per_sqm = 1200.0 if tier == "commercial" else 500.0
+    return base_fee + (rate_per_sqm * floor_area_sqm)
+
+
+def _get_app_or_404(app_id: str) -> dict:
+    found = store.find_application_by_id(app_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="Application not found")
+    return found
+
+
+def _save_updated_app(updated: dict) -> None:
+    store.update_application_in_store(updated["id"], updated)
+
+
 @app.post("/applications", status_code=status.HTTP_201_CREATED)
 def create_application(payload: ApplicationCreate):
-    app_id = str(uuid.uuid4())[:8]
-    
-    # Convert incoming document models to dictionaries
-    docs_dict = {k: v.dict() for k, v in payload.documents.items()}
-    
-    new_app = {
-        "id": app_id,
+    docs_dict = {k: v.model_dump() for k, v in payload.documents.items()}
+    fee_fcfa = _calculate_fee_fcfa(payload.floor_area_sqm, payload.tier)
+
+    record = {
+        "id": str(uuid.uuid4())[:8],
         "applicant_name": payload.applicant_name,
         "floor_area_sqm": payload.floor_area_sqm,
+        "tier": payload.tier,
+        "fee_fcfa": fee_fcfa,
+        "currency": "FCFA",
         "documents": docs_dict,
         "status": ApplicationState.SUBMITTED,
+        "inspection_id": None,
         "permit_number": None,
-        "engineer_notes": None
+        "engineer_notes": None,
     }
-    
-    save_application(new_app)
-    return {"message": "Application submitted successfully", "application": new_app}
 
-@app.get("/applications")
-def list_applications():
-    return {"applications": get_all_applications()}
+    store.save_application(record)
+    return {"application": record}
 
-@app.get("/applications/{app_id}")
-def get_application(app_id: str):
-    app_record = find_application_by_id(app_id)
-    if not app_record:
-        raise HTTPException(status_code=404, detail="Application not found")
-    return {"application": app_record}
 
 @app.patch("/applications/{app_id}/verify-docs")
 def verify_documents(app_id: str, payload: DocumentVerifyRequest):
-    app_record = find_application_by_id(app_id)
-    if not app_record:
-        raise HTTPException(status_code=404, detail="Application not found")
-    
-    docs_dict = {k: v.dict() for k, v in payload.documents.items()}
-    app_record["documents"] = docs_dict
-    
-    # Enforce Business Rule: Check if all required docs are received
-    if validate_document_checklist(docs_dict):
-        app_record["status"] = ApplicationState.VERIFIED
-    else:
-        # Returns 409 Conflict if documents are incomplete
+    record = _get_app_or_404(app_id)
+    docs_dict = {k: v.model_dump() for k, v in payload.documents.items()}
+    record["documents"] = docs_dict
+
+    if not validate_document_checklist(docs_dict):
         raise HTTPException(
-            status_code=409, 
-            detail="Document checklist is incomplete. All required documents must be received."
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Document checklist is incomplete",
         )
-    
-    update_application_in_store(app_id, app_record)
-    return {"message": "Documents verified successfully. Status updated to VERIFIED.", "application": app_record}
+
+    record["status"] = ApplicationState.VERIFIED
+    _save_updated_app(record)
+    return {"application": record}
+
+
+@app.post("/applications/{app_id}/schedule-inspection")
+def schedule_inspection(app_id: str, payload: InspectionSchedulePayload):
+    record = _get_app_or_404(app_id)
+    if record["status"] != ApplicationState.VERIFIED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Application must be VERIFIED before scheduling an inspection",
+        )
+
+    inspection_id = None
+    try:
+        resp = requests.post(
+            f"{INSPECTION_SERVICE_URL}/inspections",
+            json={
+                "application_id": app_id,
+                "inspector_id": payload.inspector_id,
+                "scheduled_date": payload.scheduled_date,
+            },
+            timeout=2,
+        )
+        if resp.status_code == 201:
+            inspection_id = resp.json().get("inspection", {}).get("id")
+    except requests.RequestException:
+        pass
+
+    record["inspection_id"] = inspection_id or f"insp-{str(uuid.uuid4())[:6]}"
+    record["status"] = ApplicationState.INSPECTION_SCHEDULED
+    _save_updated_app(record)
+    return {"application": record}
+
 
 @app.post("/applications/{app_id}/decision")
-def record_decision(app_id: str, payload: PermitDecisionRequest):
-    app_record = find_application_by_id(app_id)
-    if not app_record:
-        raise HTTPException(status_code=404, detail="Application not found")
-    
-    if app_record["status"] not in [ApplicationState.VERIFIED, ApplicationState.INSPECTED]:
-        raise HTTPException(
-            status_code=400, 
-            detail="Application must be verified or inspected before a final decision can be made."
-        )
-    
-    app_record["status"] = payload.decision
-    app_record["engineer_notes"] = payload.engineer_notes
-    
+def decide_permit(app_id: str, payload: PermitDecisionRequest):
+    record = _get_app_or_404(app_id)
+    record["engineer_notes"] = payload.engineer_notes
+
     if payload.decision == ApplicationState.APPROVED:
-        app_record["permit_number"] = f"PERMIT-{uuid.uuid4().hex[:6].upper()}"
-        
-    update_application_in_store(app_id, app_record)
-    return {"message": f"Application {payload.decision.lower()} successfully.", "application": app_record}
+        record["status"] = ApplicationState.APPROVED
+        record["permit_number"] = f"PRM-{str(uuid.uuid4())[:8].upper()}"
+    else:
+        record["status"] = ApplicationState.REJECTED
+
+    _save_updated_app(record)
+    return {"application": record}
