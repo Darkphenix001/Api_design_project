@@ -1,35 +1,37 @@
-import json
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 import os
+from pymongo import MongoClient
 
-DATA_FILE = os.path.join(os.path.dirname(__file__), "../data/inspections.json")
 
-def _ensure_data_file():
-    os.makedirs(os.path.dirname(DATA_FILE), exist_ok=True)
-    if not os.path.exists(DATA_FILE):
-        with open(DATA_FILE, "w") as f:
-            json.dump([], f)
+def _get_collection():
+    mongo_uri = os.getenv("MONGODB_URI", "mongodb://127.0.0.1:27017")
+    db_name = os.getenv("INSPECTIONS_DB_NAME", "permitdesk_inspections")
+    client = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000)
+    return client[db_name]["inspections"]
+
 
 def get_inspections() -> list[dict]:
-    _ensure_data_file()
-    with open(DATA_FILE, "r") as f:
-        return json.load(f)
+    col = _get_collection()
+    return list(col.find({}, {"_id": 0}))
+
 
 def save_inspection(record: dict) -> dict:
-    items = get_inspections()
-    items.append(record)
-    with open(DATA_FILE, "w") as f:
-        json.dump(items, f, indent=2)
-    return record
+    col = _get_collection()
+    doc = {k: v for k, v in record.items() if k != "_id"}
+    col.insert_one(doc)
+    return dict(doc)
+
 
 def find_inspection(inspection_id: str) -> dict | None:
-    return next((i for i in get_inspections() if i.get("id") == inspection_id), None)
+    col = _get_collection()
+    return col.find_one({"id": inspection_id}, {"_id": 0})
+
 
 def update_inspection(inspection_id: str, updated: dict) -> bool:
-    items = get_inspections()
-    for idx, item in enumerate(items):
-        if item.get("id") == inspection_id:
-            items[idx] = updated
-            with open(DATA_FILE, "w") as f:
-                json.dump(items, f, indent=2)
-            return True
-    return False
+    col = _get_collection()
+    doc = {k: v for k, v in updated.items() if k != "_id"}
+    result = col.replace_one({"id": inspection_id}, doc)
+    return result.matched_count > 0

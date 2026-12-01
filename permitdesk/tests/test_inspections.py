@@ -5,13 +5,9 @@ from inspections import store as inspection_store
 client = TestClient(app)
 
 
-def _use_temp_inspections_file(monkeypatch, tmp_path):
-    temp_file = tmp_path / "inspections.json"
-    monkeypatch.setattr(inspection_store, "DATA_FILE", str(temp_file))
 
 
-def test_schedule_and_list_inspections(monkeypatch, tmp_path):
-    _use_temp_inspections_file(monkeypatch, tmp_path)
+def test_schedule_and_list_inspections():
 
     res = client.post("/inspections", json={
         "application_id": "app-101",
@@ -28,8 +24,7 @@ def test_schedule_and_list_inspections(monkeypatch, tmp_path):
     assert len(list_res.json()["inspections"]) == 1
 
 
-def test_complete_inspection_passed(monkeypatch, tmp_path):
-    _use_temp_inspections_file(monkeypatch, tmp_path)
+def test_complete_inspection_passed():
 
     create_res = client.post("/inspections", json={
         "application_id": "app-102",
@@ -46,8 +41,7 @@ def test_complete_inspection_passed(monkeypatch, tmp_path):
     assert done_res.json()["inspection"]["status"] == "PASSED"
 
 
-def test_complete_unknown_inspection_not_found(monkeypatch, tmp_path):
-    _use_temp_inspections_file(monkeypatch, tmp_path)
+def test_complete_unknown_inspection_not_found():
 
     res = client.patch("/inspections/unknown-999/complete", json={
         "outcome": "FAILED",

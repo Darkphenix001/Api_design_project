@@ -14,12 +14,7 @@ insp_client = TestClient(inspection_service)
 id_client = TestClient(identity_service)
 
 
-def test_end_to_end_permit_flow(monkeypatch, tmp_path):
-    monkeypatch.setattr(app_store, "DATA_FILE", str(tmp_path / "applications.json"))
-    monkeypatch.setattr(fee_store, "DATA_FILE", str(tmp_path / "tariffs.json"))
-    monkeypatch.setattr(inspection_store, "DATA_FILE", str(tmp_path / "inspections.json"))
-    monkeypatch.setattr(identity_store, "DATA_FILE", str(tmp_path / "users.json"))
-
+def test_end_to_end_permit_flow():
     # 1. Register an inspector in Identity Service
     user_res = id_client.post("/users", json={
         "name": "Samuel Ngah",

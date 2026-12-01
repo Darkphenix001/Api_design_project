@@ -5,13 +5,8 @@ from identity import store as identity_store
 client = TestClient(app)
 
 
-def _use_temp_users_file(monkeypatch, tmp_path):
-    temp_file = tmp_path / "users.json"
-    monkeypatch.setattr(identity_store, "DATA_FILE", str(temp_file))
 
-
-def test_register_and_list_users(monkeypatch, tmp_path):
-    _use_temp_users_file(monkeypatch, tmp_path)
+def test_register_and_list_users():
 
     create_res = client.post("/users", json={
         "name": "Nadia Tchoumi",
@@ -28,8 +23,7 @@ def test_register_and_list_users(monkeypatch, tmp_path):
     assert len(list_res.json()["users"]) == 1
 
 
-def test_verify_user_role_allowed_and_forbidden(monkeypatch, tmp_path):
-    _use_temp_users_file(monkeypatch, tmp_path)
+def test_verify_user_role_allowed_and_forbidden():
 
     create_res = client.post("/users", json={
         "name": "Paul Biya-Test",
@@ -52,8 +46,7 @@ def test_verify_user_role_allowed_and_forbidden(monkeypatch, tmp_path):
     assert forbidden_res.status_code == 403
 
 
-def test_verify_unknown_user_not_found(monkeypatch, tmp_path):
-    _use_temp_users_file(monkeypatch, tmp_path)
+def test_verify_unknown_user_not_found():
 
     res = client.post("/identity/verify", json={
         "user_id": "missing-id",

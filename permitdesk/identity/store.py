@@ -1,25 +1,30 @@
-import json
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 import os
+from pymongo import MongoClient
 
-DATA_FILE = os.path.join(os.path.dirname(__file__), "../data/users.json")
 
-def _ensure_data_file():
-    os.makedirs(os.path.dirname(DATA_FILE), exist_ok=True)
-    if not os.path.exists(DATA_FILE):
-        with open(DATA_FILE, "w") as f:
-            json.dump([], f)
+def _get_collection():
+    mongo_uri = os.getenv("MONGODB_URI", "mongodb://127.0.0.1:27017")
+    db_name = os.getenv("IDENTITY_DB_NAME", "permitdesk_identity")
+    client = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000)
+    return client[db_name]["users"]
+
 
 def get_users() -> list[dict]:
-    _ensure_data_file()
-    with open(DATA_FILE, "r") as f:
-        return json.load(f)
+    col = _get_collection()
+    return list(col.find({}, {"_id": 0}))
 
-def save_user(user: dict) -> dict: 
-    users = get_users()
-    users.append(user)
-    with open(DATA_FILE, "w") as f:
-        json.dump(users, f, indent=2)
-    return user
+
+def save_user(user: dict) -> dict:
+    col = _get_collection()
+    doc = {k: v for k, v in user.items() if k != "_id"}
+    col.insert_one(doc)
+    return dict(doc)
+
 
 def find_user(user_id: str) -> dict | None:
-    return next((u for u in get_users() if u.get("id") == user_id), None)
+    col = _get_collection()
+    return col.find_one({"id": user_id}, {"_id": 0})
